@@ -1,0 +1,18 @@
+name: flutter_app_updater
+description: "Shared Flutter app updater supporting parallel GitHub Releases + passive LAN proxy checks, multi-package updates, Flatpak instructions, and TV-friendly D-pad focus."
+version: 0.1.0
+homepage: https://github.com/danilovsergei/flutter-app-updater
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.6.0
+  package_info_plus: ^10.2.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
