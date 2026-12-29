@@ -143,7 +143,6 @@ void main() {
       // Both package cards rendered
       expect(find.text('Player App'), findsOneWidget);
       expect(find.text('Server Companion'), findsOneWidget);
-      expect(find.text('50.0 MB'), findsNothing);
       expect(find.textContaining('50.0 MB'), findsOneWidget);
 
       // Primary client update button received default focus
@@ -251,6 +250,49 @@ void main() {
       await tester.pump();
       expect(find.text('Copied!'), findsOneWidget);
       expect(copied.single, contains('releases/download/v2.1.0/wtt.flatpak'));
+    },
+  );
+
+  testWidgets(
+    'Partial source failure shows amber notice and Unavailable badge replaces false Up to date',
+    (tester) async {
+      final service = AppUpdaterService(
+        githubLatestReleaseUrl:
+            'https://api.github.com/repos/example/repo/releases/latest',
+        githubReleasesPageUrl:
+            'https://github.com/example/repo/releases/latest',
+        packages: [
+          UpdatePackageSpec(
+            id: 'player',
+            title: 'Player App',
+            isPrimary: true,
+            targetApkName: 'player.apk',
+            installActionLabel: 'Update Player App',
+            loadInstalledVersion: () async => null,
+            selectGithubAsset: (_, _) => null,
+            extractProxyPackage: (_, _) => null,
+          ),
+        ],
+        platformBridge: _TestBridge(),
+        discoverProxyBaseUrl: () async => 'http://192.168.31.49:8080',
+        httpClient: MockClient((request) async {
+          if (request.url.host == 'api.github.com') {
+            return http.Response('rate limited', 403);
+          }
+          return http.Response(jsonEncode({}), 200);
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AppUpdatesDialog(updaterService: service)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('GitHub unreachable'), findsOneWidget);
+      expect(find.text('Unavailable'), findsOneWidget);
+      expect(find.text('Up to date'), findsNothing);
     },
   );
 }

@@ -322,6 +322,13 @@ Future<LanProxyCandidate?> discoverLanProxy(
       cancelOnError: false,
     );
 
+    timeoutTimer = Timer(timeout, () {
+      graceTimer?.cancel();
+      if (!completer.isCompleted) {
+        completer.complete(candidates.isNotEmpty);
+      }
+    });
+
     final initialTarget =
         discoveryAddressOverride ?? InternetAddress('255.255.255.255');
     final initialSent = trySend(initialTarget);
@@ -341,13 +348,6 @@ Future<LanProxyCandidate?> discoverLanProxy(
         );
       });
     }
-
-    timeoutTimer = Timer(timeout, () {
-      graceTimer?.cancel();
-      if (!completer.isCompleted) {
-        completer.complete(candidates.isNotEmpty);
-      }
-    });
 
     final anyFound = await completer.future;
     if (!anyFound) return null;

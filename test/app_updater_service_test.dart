@@ -463,5 +463,81 @@ void main() {
       expect(cmd, contains("it'\\''s.flatpak"));
       expect(cmd, contains('flatpak install --user -y --reinstall'));
     });
+
+    test(
+      'runs GitHub check in parallel with failing discovery and prefers downloadable proxy build',
+      () async {
+        final bridge = _FakeBridge(filesDir: tempDir.path);
+        final installed = const AppVersionDetails(
+          versionName: '1.0.0',
+          buildNumber: '1798500000',
+          formattedBuildTime: '',
+        );
+
+        final throwingDiscoveryService = AppUpdaterService(
+          githubLatestReleaseUrl:
+              'https://api.github.com/repos/example/repo/releases/latest',
+          githubReleasesPageUrl:
+              'https://github.com/example/repo/releases/latest',
+          packages: [_playerSpec(installed: installed)],
+          platformBridge: bridge,
+          discoverProxyBaseUrl: () async => throw StateError('UDP denied'),
+          httpClient: MockClient((request) async {
+            return http.Response(
+              jsonEncode({
+                'tag_name': 'v2.0.0',
+                'published_at': '2026-12-29T00:00:00Z',
+                'assets': [
+                  {
+                    'name': 'player.apk',
+                    'browser_download_url':
+                        'https://github.com/example/repo/releases/download/v2.0.0/player.apk',
+                  },
+                ],
+              }),
+              200,
+            );
+          }),
+        );
+
+        final res = await throwingDiscoveryService.checkForUpdates();
+        expect(res.primaryPackage.hasUpdate, isTrue);
+        expect(
+          res.primaryPackage.source,
+          equals(AppUpdaterService.sourceGithub),
+        );
+        expect(res.proxyError, contains('UDP denied'));
+
+        // Newer GitHub tag WITHOUT matching APK must lose to downloadable LAN proxy APK
+        final ghNoAsset = PackageUpdateStatus(
+          spec: _playerSpec(installed: installed),
+          installedVersion: installed,
+          latestVersionDisplay: 'v2.0.0',
+          latestBuildNumber: '1798509000',
+          versionName: '2.0.0',
+          apkName: 'player.apk',
+          hasUpdate: true,
+          downloadUrl: null,
+          source: AppUpdaterService.sourceGithub,
+        );
+        final proxyWithAsset = PackageUpdateStatus(
+          spec: _playerSpec(installed: installed),
+          installedVersion: installed,
+          latestVersionDisplay: 'v1.0.0',
+          latestBuildNumber: '1798501000',
+          versionName: '1.0.0',
+          apkName: 'player.apk',
+          hasUpdate: true,
+          downloadUrl: 'http://192.168.31.49:8080/download/player.apk',
+          source: AppUpdaterService.sourceLocal,
+        );
+        final picked = AppUpdaterService.selectPreferredPackageUpdate(
+          ghNoAsset,
+          proxyWithAsset,
+        );
+        expect(picked.source, equals(AppUpdaterService.sourceLocal));
+        expect(picked.downloadUrl, isNotNull);
+      },
+    );
   });
 }

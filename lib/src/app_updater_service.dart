@@ -174,6 +174,17 @@ class AppUpdaterService {
     PackageUpdateStatus githubStatus,
     PackageUpdateStatus proxyStatus,
   ) {
+    final ghDownloadable =
+        githubStatus.hasUpdate &&
+        githubStatus.downloadUrl != null &&
+        githubStatus.downloadUrl!.isNotEmpty;
+    final proxyDownloadable =
+        proxyStatus.hasUpdate &&
+        proxyStatus.downloadUrl != null &&
+        proxyStatus.downloadUrl!.isNotEmpty;
+    if (proxyDownloadable && !ghDownloadable) return proxyStatus;
+    if (ghDownloadable && !proxyDownloadable) return githubStatus;
+
     final ghBuild = int.tryParse(githubStatus.latestBuildNumber) ?? 0;
     final proxyBuild = int.tryParse(proxyStatus.latestBuildNumber) ?? 0;
 
@@ -204,18 +215,11 @@ class AppUpdaterService {
       installedById[spec.id] = await spec.loadInstalledVersion();
     }
 
-    String? resolvedProxyUrl;
-    if (includeLocalProxy) {
-      final rawProxy = proxyBaseUrl ?? await discoverProxyBaseUrl?.call();
-      if (rawProxy != null && rawProxy.trim().isNotEmpty) {
-        resolvedProxyUrl = normalizeBaseUrl(rawProxy);
-      }
-    }
-
     final client = _injectedHttpClient ?? http.Client();
     try {
       String? githubError;
       String? proxyError;
+      String? resolvedProxyUrl;
 
       final githubFuture = _fetchGithubRelease(client)
           .then<Map<String, dynamic>?>((data) => data)
@@ -225,21 +229,19 @@ class AppUpdaterService {
             return null;
           });
 
-      final Future<Map<String, dynamic>?> proxyFuture = resolvedProxyUrl == null
-          ? Future<Map<String, dynamic>?>.value(null)
-          : _fetchProxyRelease(
-              client,
-              resolvedProxyUrl,
-              deviceTarget,
-            ).then<Map<String, dynamic>?>((data) => data).catchError((
-              Object e,
-            ) {
-              proxyError = e.toString();
-              logger?.call(
-                '[UPDATER] Local proxy ($resolvedProxyUrl) check failed: $e',
-              );
-              return null;
-            });
+      Future<Map<String, dynamic>?> resolveAndFetchProxy() async {
+        if (!includeLocalProxy) return null;
+        final rawProxy = proxyBaseUrl ?? await discoverProxyBaseUrl?.call();
+        if (rawProxy == null || rawProxy.trim().isEmpty) return null;
+        resolvedProxyUrl = normalizeBaseUrl(rawProxy);
+        return _fetchProxyRelease(client, resolvedProxyUrl!, deviceTarget);
+      }
+
+      final proxyFuture = resolveAndFetchProxy().catchError((Object e) {
+        proxyError = e.toString();
+        logger?.call('[UPDATER] Local proxy check failed: $e');
+        return null;
+      });
 
       final results = await Future.wait<Map<String, dynamic>?>([
         githubFuture,
@@ -249,6 +251,9 @@ class AppUpdaterService {
       final proxyPayload = results[1];
 
       if (githubPayload == null && proxyPayload == null) {
+        if (githubError != null && proxyError != null) {
+          throw Exception('GitHub: $githubError | Local server: $proxyError');
+        }
         final primaryError =
             githubError ?? proxyError ?? 'No update sources reachable';
         throw Exception(primaryError);
@@ -302,7 +307,7 @@ class AppUpdaterService {
                 spec,
                 installed,
                 proxyPayload,
-                resolvedProxyUrl,
+                resolvedProxyUrl!,
               )
             : null;
 

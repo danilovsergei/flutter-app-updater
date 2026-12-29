@@ -32,13 +32,13 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
   static const Color _dialogBg = Color(0xFF1E293B);
   static const Color _cardBg = Color(0xFF0F172A);
   static const Color _progressBg = Color(0xFF020617);
-  static const Color _primaryBlue = Color(0xFF0D7FF2);
+  // #0B6DD6 gives 5.03:1 contrast against #FFFFFF (passes WCAG 2.1 AA).
+  static const Color _primaryBlue = Color(0xFF0B6DD6);
   static const Color _accentSky = Color(0xFF38BDF8);
   static const Color _accentSkyLight = Color(0xFF4FC3F7);
   static const Color _successGreen = Color(0xFF4ADE80);
   static const Color _successBorder = Color(0xFF22C55E);
   static const Color _warningAmber = Color(0xFFFBBF24);
-  static const Color _warningFill = Color(0xFFF59E0B);
   static const Color _mutedText = Color(0xFF94A3B8);
   static const Color _dividerBorder = Color(0xFF334155);
   static const Color _errorText = Color(0xFFFCA5A5);
@@ -68,9 +68,18 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
     ),
     foregroundColor: WidgetStateProperty.resolveWith<Color>(
       (states) => states.contains(WidgetState.disabled)
-          ? Colors.white.withValues(alpha: 0.45)
+          ? Colors.white.withValues(alpha: 0.65)
           : Colors.white,
     ),
+    overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+      if (states.contains(WidgetState.pressed)) {
+        return Colors.white.withValues(alpha: 0.16);
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return Colors.white.withValues(alpha: 0.08);
+      }
+      return null;
+    }),
     padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
       EdgeInsets.symmetric(horizontal: 18, vertical: 12),
     ),
@@ -87,9 +96,18 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
   static final ButtonStyle _secondaryOutlinedStyle = ButtonStyle(
     foregroundColor: WidgetStateProperty.resolveWith<Color>(
       (states) => states.contains(WidgetState.disabled)
-          ? _accentSkyLight.withValues(alpha: 0.45)
+          ? _accentSkyLight.withValues(alpha: 0.5)
           : _accentSkyLight,
     ),
+    overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+      if (states.contains(WidgetState.pressed)) {
+        return _accentSky.withValues(alpha: 0.18);
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return _accentSky.withValues(alpha: 0.1);
+      }
+      return null;
+    }),
     padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
       EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     ),
@@ -113,6 +131,15 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
           ? Colors.white
           : const Color(0xFFCBD5E1),
     ),
+    overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+      if (states.contains(WidgetState.pressed)) {
+        return Colors.white.withValues(alpha: 0.14);
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return Colors.white.withValues(alpha: 0.08);
+      }
+      return null;
+    }),
     shape: WidgetStatePropertyAll<OutlinedBorder>(
       RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
     ),
@@ -136,6 +163,18 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
     return widget.updaterService.packages.first;
   }
 
+  bool get _anyInstalling => _installingById.values.any((v) => v);
+
+  bool get _hasActionablePrimaryUpdate {
+    final primary = _result?.primaryPackage;
+    return widget.flatpakConfig == null &&
+        _errorMessage == null &&
+        primary != null &&
+        primary.hasUpdate &&
+        primary.downloadUrl != null &&
+        !(_installingById[primary.spec.id] ?? false);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -150,21 +189,10 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
     super.dispose();
   }
 
-  bool get _anyInstalling => _installingById.values.any((v) => v);
-
   void _restoreActionFocus() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final primary = _result?.primaryPackage;
-      final canFocusPrimaryUpdate =
-          widget.flatpakConfig == null &&
-          _errorMessage == null &&
-          primary != null &&
-          primary.hasUpdate &&
-          primary.downloadUrl != null &&
-          !primary.spec.isPlayStoreRedirectOnly &&
-          !(_installingById[primary.spec.id] ?? false);
-      if (canFocusPrimaryUpdate) {
+      if (_hasActionablePrimaryUpdate) {
         _primaryUpdateFocusNode.requestFocus();
       } else {
         _checkButtonFocusNode.requestFocus();
@@ -204,7 +232,7 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
 
   Future<void> _installPackage(PackageUpdateStatus status) async {
     final pkgId = status.spec.id;
-    if (_installingById[pkgId] == true) return;
+    if (_anyInstalling) return;
     if (status.downloadUrl == null) return;
 
     setState(() {
@@ -230,6 +258,7 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
       setState(() {
         _installingById[pkgId] = false;
       });
+      _restoreActionFocus();
     } catch (e) {
       if (!mounted) return;
       widget.updaterService.logger?.call(
@@ -247,7 +276,9 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
     return FutureBuilder<AppVersionDetails?>(
       future: versionFuture,
       builder: (context, snapshot) {
-        final label = snapshot.data?.displayString ?? 'v1.0.0';
+        final label = snapshot.connectionState == ConnectionState.waiting
+            ? 'Checking installed version...'
+            : (snapshot.data?.displayString ?? 'Unknown');
         return Container(
           margin: const EdgeInsets.only(bottom: 14),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -281,6 +312,46 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
     );
   }
 
+  Widget _buildPartialFailureNotice(UpdateCheckResult result) {
+    final parts = <String>[];
+    if (result.githubError != null && result.githubError!.isNotEmpty) {
+      parts.add('GitHub unreachable (${_formatError(result.githubError!)})');
+    }
+    if (result.proxyError != null && result.proxyError!.isNotEmpty) {
+      parts.add(
+        'Local server unreachable (${_formatError(result.proxyError!)})',
+      );
+    }
+    if (parts.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: _warningAmber.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _warningAmber.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 16,
+            color: _warningAmber,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              parts.join(' • '),
+              style: const TextStyle(color: _warningAmber, fontSize: 11),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFlatpakSection(FlatpakUpdateConfig config) {
     final primary = _result?.primaryPackage;
     final hasUpdate = primary?.hasUpdate ?? false;
@@ -299,7 +370,7 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
         if (primary != null) ...[
           Container(
             margin: const EdgeInsets.only(bottom: 14),
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: _cardBg,
               borderRadius: BorderRadius.circular(12),
@@ -313,7 +384,10 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Icon(
                       hasUpdate
@@ -322,15 +396,12 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
                       color: hasUpdate ? _accentSky : _successGreen,
                       size: 20,
                     ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'GitHub Release Status',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                          fontSize: 14,
-                        ),
+                    const Text(
+                      'GitHub Release Status',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        fontSize: 15,
                       ),
                     ),
                     _buildStatusBadge(
@@ -371,13 +442,21 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
                 ),
               ),
               const SizedBox(height: 8),
-              SelectableText(
-                command,
-                key: const Key('flatpak_install_command'),
-                style: const TextStyle(
-                  color: Color(0xFFE2E8F0),
-                  fontSize: 11,
-                  fontFamily: 'monospace',
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _progressBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: _dividerBorder),
+                ),
+                child: SelectableText(
+                  command,
+                  key: const Key('flatpak_install_command'),
+                  style: const TextStyle(
+                    color: Color(0xFFE2E8F0),
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
@@ -423,6 +502,10 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
   Widget _buildPackageCard(PackageUpdateStatus pkg, int index) {
     final isInstalled = pkg.isInstalled;
     final hasUpdate = pkg.hasUpdate;
+    final isUnavailable =
+        !hasUpdate &&
+        pkg.downloadUrl == null &&
+        pkg.latestVersionDisplay == 'Unknown';
     final isInstalling = _installingById[pkg.spec.id] ?? false;
     final progress = _progressById[pkg.spec.id] ?? 0.0;
     final statusText = _statusById[pkg.spec.id] ?? '';
@@ -432,7 +515,12 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
     final String badgeLabel;
     final IconData statusIcon;
 
-    if (!isInstalled) {
+    if (isUnavailable) {
+      borderColor = _dividerBorder;
+      badgeColor = _mutedText;
+      badgeLabel = 'Unavailable';
+      statusIcon = Icons.help_outline_rounded;
+    } else if (!isInstalled) {
       borderColor = hasUpdate ? _primaryBlue : _dividerBorder;
       badgeColor = _warningAmber;
       badgeLabel = 'Not Installed';
@@ -471,30 +559,30 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Icon(
-                statusIcon,
-                color: !isInstalled
-                    ? _accentSky
-                    : (hasUpdate ? _accentSky : _successGreen),
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  pkg.spec.title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    fontSize: 15,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(statusIcon, color: badgeColor, size: 20),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      pkg.spec.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        fontSize: 15,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              _buildStatusBadge(
-                label: badgeLabel,
-                color: !isInstalled && !hasUpdate ? _warningFill : badgeColor,
-              ),
+              _buildStatusBadge(label: badgeLabel, color: badgeColor),
             ],
           ),
           const SizedBox(height: 10),
@@ -508,7 +596,13 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
               fontFamily: 'monospace',
             ),
           ),
-          if (pkg.latestVersionDisplay.isNotEmpty) ...[
+          if (isUnavailable) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'No update metadata available from reachable sources.',
+              style: TextStyle(color: _mutedText, fontSize: 12),
+            ),
+          ] else if (pkg.latestVersionDisplay.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
               'Latest (${pkg.source}): ${pkg.latestVersionDisplay}$sizeText',
@@ -517,6 +611,13 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
                 fontSize: 12,
                 fontWeight: hasUpdate ? FontWeight.w600 : FontWeight.normal,
               ),
+            ),
+          ],
+          if (!isInstalled && !isUnavailable && pkg.downloadUrl == null) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'No downloadable package found in this release.',
+              style: TextStyle(color: _mutedText, fontSize: 11),
             ),
           ],
           if (pkg.spec.subtitle != null && pkg.spec.subtitle!.isNotEmpty) ...[
@@ -537,16 +638,22 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   key: Key('updater_redirect_button_${pkg.spec.id}'),
+                  focusNode: pkg.spec.isPrimary
+                      ? _primaryUpdateFocusNode
+                      : null,
                   icon: const Icon(Icons.open_in_browser_rounded, size: 18),
                   label: Text('$actionLabel on GitHub'),
                   style: _secondaryOutlinedStyle,
-                  onPressed: () {
-                    unawaited(
-                      widget.updaterService.platformBridge.launchExternalUrl(
-                        widget.updaterService.githubReleasesPageUrl,
-                      ),
-                    );
-                  },
+                  onPressed: _anyInstalling
+                      ? null
+                      : () {
+                          unawaited(
+                            widget.updaterService.platformBridge
+                                .launchExternalUrl(
+                                  widget.updaterService.githubReleasesPageUrl,
+                                ),
+                          );
+                        },
                 ),
               )
             else if (isInstalling)
@@ -593,7 +700,9 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
                   icon: const Icon(Icons.system_update_rounded, size: 18),
                   label: Text(actionLabel),
                   style: _primaryButtonStyle,
-                  onPressed: () => unawaited(_installPackage(pkg)),
+                  onPressed: _anyInstalling
+                      ? null
+                      : () => unawaited(_installPackage(pkg)),
                 ),
               )
             else
@@ -609,7 +718,9 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
                   ),
                   label: Text(actionLabel),
                   style: _secondaryOutlinedStyle,
-                  onPressed: () => unawaited(_installPackage(pkg)),
+                  onPressed: _anyInstalling
+                      ? null
+                      : () => unawaited(_installPackage(pkg)),
                 ),
               ),
           ],
@@ -621,9 +732,14 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
   @override
   Widget build(BuildContext context) {
     final flatpak = widget.flatpakConfig;
-    final banner =
-        widget.versionBannerBuilder?.call(_primaryInstalledFuture) ??
-        _buildDefaultBanner(_primaryInstalledFuture);
+    final showBanner = flatpak != null || _result == null;
+    final banner = showBanner
+        ? (widget.versionBannerBuilder?.call(_primaryInstalledFuture) ??
+              _buildDefaultBanner(_primaryInstalledFuture))
+        : const SizedBox.shrink();
+    final checkButtonStyle = _hasActionablePrimaryUpdate
+        ? _secondaryOutlinedStyle
+        : _primaryButtonStyle;
 
     return AlertDialog(
       backgroundColor: _dialogBg,
@@ -643,73 +759,78 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
           ),
         ],
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            banner,
-            if (_isChecking) ...[
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: _cardBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _dividerBorder),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: _accentSky,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        flatpak != null
-                            ? 'Checking GitHub Releases...'
-                            : 'Checking GitHub Releases & local server...',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              banner,
+              if (_isChecking) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _cardBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _dividerBorder),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: _accentSky,
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          flatpak != null
+                              ? 'Checking GitHub Releases...'
+                              : 'Checking GitHub Releases & local server...',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-            if (_errorMessage != null) ...[
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.red.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.red[400]!),
+              ],
+              if (_errorMessage != null) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.red[400]!),
+                  ),
+                  child: SelectableText(
+                    flatpak != null
+                        ? 'Could not check GitHub Releases: $_errorMessage'
+                        : _errorMessage!,
+                    style: const TextStyle(color: _errorText, fontSize: 12),
+                  ),
                 ),
-                child: SelectableText(
-                  flatpak != null
-                      ? 'Could not check GitHub Releases: $_errorMessage'
-                      : _errorMessage!,
-                  style: const TextStyle(color: _errorText, fontSize: 12),
-                ),
-              ),
+              ],
+              if (!_isChecking && _result != null && flatpak == null)
+                _buildPartialFailureNotice(_result!),
+              if (!_isChecking && flatpak != null) ...[
+                _buildFlatpakSection(flatpak),
+              ] else if (!_isChecking && _result != null) ...[
+                for (var i = 0; i < _result!.packages.length; i++)
+                  _buildPackageCard(_result!.packages[i], i),
+              ],
             ],
-            if (!_isChecking && flatpak != null) ...[
-              _buildFlatpakSection(flatpak),
-            ] else if (!_isChecking && _result != null) ...[
-              for (var i = 0; i < _result!.packages.length; i++)
-                _buildPackageCard(_result!.packages[i], i),
-            ],
-          ],
+          ),
         ),
       ),
       actions: [
@@ -718,19 +839,29 @@ class _AppUpdatesDialogState extends State<AppUpdatesDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Close'),
         ),
-        ElevatedButton.icon(
-          key: const Key('updater_check_button'),
-          focusNode: _checkButtonFocusNode,
-          autofocus: true,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: Text(
-            flatpak != null && _errorMessage != null
-                ? 'Check Again'
-                : 'Check for Updates',
+        if (_hasActionablePrimaryUpdate)
+          OutlinedButton.icon(
+            key: const Key('updater_check_button'),
+            focusNode: _checkButtonFocusNode,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Check for Updates'),
+            style: checkButtonStyle,
+            onPressed: (_isChecking || _anyInstalling) ? null : _performCheck,
+          )
+        else
+          ElevatedButton.icon(
+            key: const Key('updater_check_button'),
+            focusNode: _checkButtonFocusNode,
+            autofocus: true,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(
+              flatpak != null && _errorMessage != null
+                  ? 'Check Again'
+                  : 'Check for Updates',
+            ),
+            style: checkButtonStyle,
+            onPressed: (_isChecking || _anyInstalling) ? null : _performCheck,
           ),
-          style: _primaryButtonStyle,
-          onPressed: (_isChecking || _anyInstalling) ? null : _performCheck,
-        ),
       ],
     );
   }
